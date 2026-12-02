@@ -1,0 +1,36 @@
+{
+  "name": "attendance-crow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "node scripts/copy-import-assets.mjs",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "favicon": "node scripts/make-favicon.mjs",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs && npm run test:flow",
+    "test:flow": "node --import tsx --test tests/flow.test.tsx"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "lucide-react": "0.576.0",
+    "next": "16.2.6",
+    "pdfjs-dist": "^6.5.438",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "25.6.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "^29.1.1",
+    "sharp": "^0.35.6",
+    "tailwindcss": "4.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "5.9.3"
+  }
+}

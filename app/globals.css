@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; font-family: Arial, Helvetica, sans-serif; }
+button, input, select { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .45; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid #315cd0; outline-offset: 2px; }
+.kicker { color: #62717a; font-size: 10px; font-weight: 800; letter-spacing: .13em; line-height: 1.4; }
+.sheet { border: 1px solid #e0e1dc; border-radius: 12px; background: #fdfcf8; }
+.primary-button { display: inline-flex; min-height: 42px; align-items: center; justify-content: center; gap: 8px; border-radius: 8px; background: #315cd0; padding: 9px 17px; color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.primary-button:hover:not(:disabled) { background: #244bb4; }
+.upload-input:focus-visible + main .upload-label { outline: 2px solid #315cd0; outline-offset: 2px; }
+.quiet-button { display: inline-flex; min-height: 36px; align-items: center; justify-content: center; gap: 6px; border: 1px solid #d7dbdb; border-radius: 7px; background: #fdfcf8; padding: 7px 12px; color: #3d4b53; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.quiet-button:hover:not(:disabled) { border-color: #8ea5da; color: #315cd0; }
+.text-action { display: inline-flex; align-items: center; gap: 4px; color: #315cd0; font-size: 12px; font-weight: 700; }
+.text-action:hover { text-decoration: underline; text-underline-offset: 3px; }
+.field { height: 37px; width: 100%; border: 1px solid #d9dedc; border-radius: 6px; background: #fff; padding: 0 10px; color: #2a3438; font-size: 12px; font-weight: 600; }
+.field::placeholder { color: #a4acad; }
+.label-field { display: flex; min-width: 0; flex-direction: column; gap: 6px; color: #667278; font-size: 11px; font-weight: 700; }
+.choice { border-radius: 6px; padding: 9px 7px; color: #6b767a; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.choice.selected { background: #fff; color: #244fbd; box-shadow: 0 1px 4px #27344218; }
+.icon-control { display: inline-flex; height: 30px; width: 30px; flex: none; align-items: center; justify-content: center; border-radius: 6px; color: #7b878a; }
+.icon-control:hover { background: #eef0ef; color: #315cd0; }
+.date-input { display: inline-flex; height: 36px; align-items: center; gap: 7px; border: 1px solid #d6dbda; border-radius: 7px; background: #fdfcf8; padding: 0 9px; color: #6b787e; }
+.date-input input { max-width: 130px; border: 0; background: transparent; color: #3a454a; font-size: 12px; font-weight: 600; outline: 0; }
+.pocket-date { display: flex; height: 72px; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 8px; color: #707d82; font-size: 10px; font-weight: 700; }
+.pocket-date strong { color: #303a3e; font-size: 19px; font-weight: 600; }
+.pocket-date i { height: 3px; width: 3px; border-radius: 50%; background: currentColor; visibility: hidden; }
+.pocket-date i.visible { visibility: visible; }
+.pocket-date:hover:not(:disabled) { background: #eceef0; }
+.pocket-date.selected { background: #315cd0; color: #e4eaff; }
+.pocket-date.selected strong { color: #fff; }
+.pocket-date:disabled { opacity: .32; }
+.lecture-action { min-height: 32px; border: 1px solid #b9c7eb; border-radius: 6px; padding: 5px 9px; color: #2b52bc; font-size: 11px; font-weight: 700; }
+.lecture-action:hover { background: #edf1ff; }
+.scenario { border: 1px solid #dfe2e2; border-radius: 9px; background: #fdfcf8; padding: 17px; }
+.scenario.miss { border-color: #c6d2f1; background: #f7f9ff; }
+.scenario-title { color: #46565c; font-size: 12px; font-weight: 800; }
+.scenario.miss .scenario-title { color: #2852c1; }
+.mode-button { border: 1px solid #d8deda; border-radius: 6px; padding: 7px 10px; background: #fff; color: #59666c; font-size: 11px; font-weight: 700; }
+.mode-button.active { border-color: #315cd0; background: #eef2ff; color: #2851bf; }
+.small-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #dce0df; border-radius: 6px; background: #fff; padding: 7px 9px; color: #59676d; font-size: 11px; font-weight: 600; }
+.small-chip.cancelled { border-color: #edd1ca; background: #fff6f3; color: #9b5a4e; text-decoration: line-through; }
+@media (max-width: 480px) {
+  .pocket-date { height: 64px; }
+  .lecture-action { width: calc(100% - 98px); margin-left: 98px; text-align: center; }
+  .field[type="time"] { font-size: 10px; }
+}
