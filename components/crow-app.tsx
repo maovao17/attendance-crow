@@ -83,7 +83,7 @@ export default function CrowApp({ importer }: { importer?: (file: File) => Promi
       setPhase("review");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "We couldn’t read this file. Try another or enter it manually.";
-      if (fromCrop) setCropStatus(/weekday|time header|time range|no readable/i.test(message) ? "Include the weekday names and times in your selection." : message);
+      if (fromCrop) setCropStatus(message);
       else setError(message);
     } finally {
       setLoading(false);

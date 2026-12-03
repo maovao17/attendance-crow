@@ -94,21 +94,124 @@ function cropBetween(left: number, right: number, top: number, bottom: number): 
 }
 
 type Column = { left: number; right: number; start: string; end: string; inferred: boolean };
-type Row = { top: number; bottom: number; weekday: number | null; inferred: boolean };
+type Row = { top: number; bottom: number; weekday: number | null; inferred: boolean; columns?: Column[] };
 function minutes(time: string): number { const [hour, minute] = time.split(":").map(Number); return hour * 60 + minute; }
 function clock(total: number): string { return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`; }
 
+function paleHorizontalLines(raster: Raster, top: number): number[] {
+  const flags = Array.from({ length: Math.max(0, raster.height - top) }, (_, index) => {
+    const y = top + index;
+    let dark = 0;
+    for (let x = 5; x < raster.width - 5; x++) if (gray(raster, x, y) < 220) dark++;
+    return dark >= (raster.width - 10) * 0.65;
+  });
+  return groupedPositions(flags).map((position) => position + top);
+}
+
+function verticalEdgeLines(raster: Raster, top: number, bottom: number): { position: number; strength: number }[] {
+  const start = Math.max(0, top + 4), end = Math.min(raster.height, bottom - 4);
+  if (end - start < 10) return [];
+  const hits: { position: number; strength: number }[] = [];
+  for (let x = 1; x < raster.width; x++) {
+    let change = 0;
+    for (let y = start; y < end; y++) change += Math.abs(gray(raster, x, y) - gray(raster, x - 1, y));
+    const strength = change / (end - start);
+    if (strength > 40) hits.push({ position: x, strength });
+  }
+  const groups: typeof hits[] = [];
+  for (const hit of hits) {
+    const group = groups.at(-1);
+    if (group && hit.position - group.at(-1)!.position < 4) group.push(hit);
+    else groups.push([hit]);
+  }
+  return groups.map((group) => group.reduce((best, hit) => hit.strength > best.strength ? hit : best));
+}
+
+function regularVerticalEdgeLines(raster: Raster, top: number, bottom: number): number[] {
+  const candidates = verticalEdgeLines(raster, top, bottom);
+  let bestPositions: number[] = [];
+  let bestStrength = Number.NEGATIVE_INFINITY;
+  let bestDeviation = Number.POSITIVE_INFINITY;
+  const visit = (path: typeof candidates, score: number) => {
+    if (path.length >= 5) {
+      const gaps = path.slice(1).map((hit, index) => hit.position - path[index].position).sort((a, b) => a - b);
+      const typicalGap = gaps[Math.floor(gaps.length / 2)];
+      const deviation = gaps.reduce((total, gap) => total + Math.abs(gap - typicalGap), 0);
+      if (path.length > bestPositions.length || (path.length === bestPositions.length && (deviation < bestDeviation || (deviation === bestDeviation && score > bestStrength)))) {
+        bestPositions = path.map((hit) => hit.position);
+        bestStrength = score;
+        bestDeviation = deviation;
+      }
+    }
+    const last = path.at(-1);
+    if (!last) return;
+    for (const candidate of candidates) {
+      const gap = candidate.position - last.position;
+      if (gap >= 60 && gap <= 220) visit([...path, candidate], score + candidate.strength);
+    }
+  };
+  for (const candidate of candidates) visit([candidate], candidate.strength);
+  return bestPositions;
+}
+
+function repeatedHeader(text: string): boolean {
+  return /\bday\b[\s/|&-]*\btime\b|\btime\b[\s/|&-]*\bday\b/i.test(text);
+}
+
+function gridTimeRange(text: string) {
+  return parseTimeRange(text.replace(/\bfo\b/gi, "to"));
+}
+
 async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<ImportedTimetable | null> {
   const horizontal = horizontalLines(raster);
-  if (horizontal.length < 5) return null;
   const bands = horizontal.slice(0, -1).map((top, index) => ({ top, bottom: horizontal[index + 1] })).filter((band) => band.bottom - band.top >= 18);
-  if (bands.length < 4) return null;
   const choices = bands.map((band, index) => ({ index, lines: verticalLines(raster, band.top, band.bottom) }));
-  const maxLines = Math.max(...choices.map((choice) => choice.lines.length));
-  if (maxLines < 5) return null;
-  const header = choices.find((choice) => choice.lines.length === maxLines)!;
-  const headerBand = bands[header.index];
-  const boundaries = header.lines;
+  const maxLines = choices.length ? Math.max(...choices.map((choice) => choice.lines.length)) : 0;
+  let headerBand: { top: number; bottom: number } | null = null;
+  let boundaries: number[] = [];
+  let headerIndex = -1;
+  let paleLayout = false;
+  if (maxLines >= 5) {
+    const header = choices.find((choice) => choice.lines.length === maxLines)!;
+    headerBand = bands[header.index];
+    boundaries = header.lines;
+    headerIndex = header.index;
+    let readableTimes = 0;
+    for (let index = 1; index < boundaries.length - 1; index++) {
+      const crop = cropBetween(boundaries[index], boundaries[index + 1], headerBand.top, headerBand.bottom);
+      const reading = crop ? await readCell(crop) : { text: "", confidence: 0 };
+      if (gridTimeRange(reading.text)) readableTimes++;
+    }
+    if (readableTimes < 2) {
+      headerBand = null;
+      boundaries = [];
+      headerIndex = -1;
+    }
+  }
+  if (!headerBand) {
+    const edges = horizontalEdges(raster).filter((edge) => edge > 0 && edge < raster.height);
+    let best: { band: { top: number; bottom: number }; lines: number[]; score: number } | null = null;
+    for (let start = 0; start < edges.length - 1; start++) {
+      for (let end = start + 1; end < edges.length; end++) {
+        const band = { top: edges[start], bottom: edges[end] };
+        if (band.bottom - band.top < 24 || band.bottom - band.top > 100) continue;
+        const lines = regularVerticalEdgeLines(raster, band.top, band.bottom);
+        if (lines.length < 5) continue;
+        let readableTimes = 0;
+        for (let index = 1; index < lines.length - 1; index++) {
+          const crop = cropBetween(lines[index], lines[index + 1], band.top, band.bottom);
+          const reading = crop ? await readCell(crop) : { text: "", confidence: 0 };
+          if (gridTimeRange(reading.text)) readableTimes++;
+        }
+        if (readableTimes >= 2 && (!best || readableTimes > best.score)) best = { band, lines, score: readableTimes };
+      }
+    }
+    if (!best) return null;
+    headerBand = best.band;
+    boundaries = best.lines;
+    paleLayout = true;
+  }
+  if (!headerBand) return null;
   const dayBoundary = boundaries[1];
   const allColumns: (Column | null)[] = [];
   const notes: string[] = [];
@@ -117,7 +220,7 @@ async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<I
     const right = boundaries[index + 1];
     const crop = cropBetween(left, right, headerBand.top, headerBand.bottom);
     const reading = crop ? await readCell(crop) : { text: "", confidence: 0 };
-    const range = parseTimeRange(reading.text);
+    const range = gridTimeRange(reading.text);
     allColumns.push(range ? { left, right, ...range, inferred: reading.confidence < 65 } : null);
     if (range && reading.confidence < 65) notes.push(`A time header near ${range.start} was unclear; check highlighted sessions.`);
   }
@@ -144,13 +247,33 @@ async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<I
   const columns = allColumns.filter((column): column is Column => !!column);
   if (columns.length < 2) return null;
 
-  const rowBands = bands.slice(header.index + 1).filter((band) => band.bottom - band.top >= 18);
+  let rowBands: { top: number; bottom: number }[];
+  if (paleLayout) {
+    const rowEdges = [...new Set([headerBand.bottom, ...paleHorizontalLines(raster, headerBand.bottom + 3), ...horizontalEdges(raster).filter((edge) => edge > headerBand!.bottom + 3), raster.height])].sort((a, b) => a - b);
+    rowBands = rowEdges.slice(0, -1).map((top, index) => ({ top, bottom: rowEdges[index + 1] }));
+  } else rowBands = bands.slice(headerIndex + 1);
+  rowBands = rowBands.filter((band) => band.bottom - band.top >= 18);
   if (rowBands.length < 2) return null;
   const rows: Row[] = [];
+  let alternateColumns: Column[] | undefined;
   for (const band of rowBands) {
     const crop = cropBetween(boundaries[0], dayBoundary, band.top, band.bottom);
     const reading = crop ? await readCell(crop) : { text: "", confidence: 0 };
-    rows.push({ ...band, weekday: parseWeekday(reading.text), inferred: false });
+    if (repeatedHeader(reading.text)) {
+      const points = boundaries;
+      const detected: Column[] = [];
+      for (let index = 0; index < points.length - 1; index++) {
+        const left = points[index], right = points[index + 1];
+        if (left < dayBoundary - 3 || right - left < 25) continue;
+        const cell = cropBetween(left, right, band.top, band.bottom);
+        const header = cell ? await readCell(cell) : { text: "", confidence: 0 };
+        const range = gridTimeRange(header.text);
+        if (range) detected.push({ left, right, ...range, inferred: header.confidence < 65 });
+      }
+      if (detected.length) alternateColumns = detected;
+      continue;
+    }
+    rows.push({ ...band, weekday: parseWeekday(reading.text), inferred: false, ...(alternateColumns ? { columns: alternateColumns } : {}) });
   }
   const anchors = rows.map((row, index) => row.weekday === null ? null : index).filter((index): index is number => index !== null);
   if (!anchors.length) return null;
@@ -165,7 +288,7 @@ async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<I
   const entries: { weekday: number; start: string; end: string; name: string; review?: string; spanPeriods?: number; timeOptions?: { start: string; end: string }[] }[] = [];
   const readings: { row: Row; cells: { left: number; right: number; covered: Column[]; reading: CellText; name: string }[] }[] = [];
   for (const row of rows) {
-    const rowBoundaries = verticalLines(raster, row.top, row.bottom);
+    const rowBoundaries = paleLayout ? paleVerticalLines(raster, row.top, row.bottom) : verticalLines(raster, row.top, row.bottom);
     // Use the row's own rulings: adding every header edge here splits merged
     // sessions into fragments and makes their text unreadable to OCR.
     const points = [...new Set([...rowBoundaries, boundaries[0], dayBoundary, boundaries.at(-1)!])].sort((a, b) => a - b);
@@ -174,7 +297,7 @@ async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<I
       const left = points[index];
       const right = points[index + 1];
       if (left < dayBoundary - 3 || right - left < 25) continue;
-      const covered = columns.filter((column) => Math.max(0, Math.min(right, column.right) - Math.max(left, column.left)) > (column.right - column.left) * 0.55);
+      const covered = (row.columns ?? columns).filter((column) => Math.max(0, Math.min(right, column.right) - Math.max(left, column.left)) > (column.right - column.left) * 0.55);
       if (!covered.length) continue;
       const crop = cropBetween(left, right, row.top, row.bottom);
       if (!crop) continue;

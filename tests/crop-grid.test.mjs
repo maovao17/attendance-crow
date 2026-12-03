@@ -61,3 +61,55 @@ test("weekday-row grid still reads Monday and its merged lab", { skip: !existsSy
 test("weekday-row crop without readable day labels does not invent Monday to Friday", { skip: !existsSync(original) }, async () => {
   assert.equal(await readGrid(original.pathname, true), null);
 });
+
+test("pale weekday rows and a repeated Day / Time header keep recovered classes editable", async () => {
+  const width = 700, height = 250, data = new Uint8Array(width * height).fill(250);
+  const raster = { width, height, data, channels: 1 };
+  const horizontal = (y, value) => { for (let x = 50; x <= 650; x++) data[y * width + x] = value; };
+  const vertical = (x, top, bottom, value) => { for (let y = top; y <= bottom; y++) data[y * width + x] = value; };
+  for (let y = 40; y < 80; y++) for (let x = 50; x <= 650; x++) data[y * width + x] = 150;
+  for (const y of [40, 80, 120, 160, 190, 230]) horizontal(y, 200);
+  for (const y of [40, 80, 120, 160, 190, 230]) for (let x = 50; x <= 650; x += 100) vertical(x, 40, 230, 220);
+  const headerTimes = ["9 to 10 am", "10 to 11 am", "11 to 12 pm", "12 to 1 pm", "1 to 2 pm"];
+  const repeatedTimes = ["8 to 9 am", "9 to 10 am"];
+  const readCell = async (crop) => {
+    if (crop.top < 78) {
+      if (crop.left < 150) return { text: "Day / Time", confidence: 95 };
+      return { text: headerTimes[Math.floor((crop.left - 150) / 100)] ?? "", confidence: 95 };
+    }
+    if (crop.top >= 155 && crop.top < 190) {
+      if (crop.left < 150) return { text: "Day / Time", confidence: 95 };
+      return { text: repeatedTimes[Math.floor((crop.left - 150) / 100)] ?? "", confidence: 95 };
+    }
+    if (crop.left < 150) return { text: crop.top < 120 ? "Monday" : crop.top < 160 ? "Tuesday" : "Saturday", confidence: 95 };
+    if (crop.top < 120) return { text: crop.left < 250 ? "Math" : "", confidence: 95 };
+    if (crop.top < 160) return { text: crop.left < 350 ? "Science" : "", confidence: 95 };
+    return { text: crop.left < 250 ? "Statistics" : crop.left < 350 ? "OS" : "", confidence: 95 };
+  };
+  const grid = await extractGridTimetable(raster, readCell);
+  assert.ok(grid);
+  const named = grid.slots.map((slot) => ({ ...slot, name: grid.subjects.find((subject) => subject.id === slot.subjectId)?.name }));
+  assert.ok(named.some((slot) => slot.weekday === 1 && slot.start === "09:00" && slot.end === "10:00" && slot.name === "Math"));
+  assert.ok(named.some((slot) => slot.weekday === 2 && slot.start === "10:00" && slot.end === "11:00" && slot.name === "Science"));
+  assert.ok(named.some((slot) => slot.weekday === 6 && slot.start === "08:00" && slot.end === "09:00" && slot.name === "Statistics"));
+  assert.ok(named.some((slot) => slot.weekday === 6 && slot.start === "09:00" && slot.end === "10:00" && slot.name === "OS"));
+});
+
+test("dark weekday-row tables still assign subjects to their printed days and times", async () => {
+  const width = 700, height = 220, data = new Uint8Array(width * height).fill(255);
+  const raster = { width, height, data, channels: 1 };
+  const horizontal = (y) => { for (let x = 0; x < width; x++) data[y * width + x] = 0; };
+  const vertical = (x, top, bottom) => { for (let y = top; y <= bottom; y++) data[y * width + x] = 0; };
+  for (const y of [40, 80, 120, 160, 200]) horizontal(y);
+  for (const x of [50, 150, 250, 350, 450, 550, 650]) vertical(x, 40, 200);
+  const readCell = async (crop) => {
+    if (crop.top < 78) return { text: crop.left < 150 ? "Day / Time" : crop.left < 250 ? "9 to 10 am" : "10 to 11 am", confidence: 95 };
+    if (crop.left < 150) return { text: crop.top < 120 ? "Monday" : "Tuesday", confidence: 95 };
+    return { text: crop.top < 120 ? "Math" : "Science", confidence: 95 };
+  };
+  const grid = await extractGridTimetable(raster, readCell);
+  assert.ok(grid);
+  const named = grid.slots.map((slot) => ({ ...slot, name: grid.subjects.find((subject) => subject.id === slot.subjectId)?.name }));
+  assert.ok(named.some((slot) => slot.weekday === 1 && slot.start === "09:00" && slot.name === "Math"));
+  assert.ok(named.some((slot) => slot.weekday === 2 && slot.start === "10:00" && slot.name === "Science"));
+});

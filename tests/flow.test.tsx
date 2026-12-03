@@ -153,6 +153,32 @@ test("retrying the same file after an import error starts a fresh attempt", asyn
   } finally { cleanup(); dom.window.close(); }
 });
 
+test("crop controls remain keyboard-adjustable and retry stays available after failure", async () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" });
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+  const { render, within, fireEvent, cleanup } = await import("@testing-library/react");
+  const screen = within(dom.window.document.body);
+  const { default: CropRetry } = await import("../components/crop-retry.tsx");
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { configurable: true, value: () => ({ drawImage() {} }) });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "toDataURL", { configurable: true, value: () => "data:image/png;base64,AA==" });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "toBlob", { configurable: true, value: (callback: (blob: Blob) => void) => callback(new dom.window.Blob(["crop"], { type: "image/png" })) });
+  try {
+    render(<CropRetry src="blob:timetable" loading={false} status="" onRetry={async () => { throw new Error("OCR could not read the selected area."); }} />);
+    const image = screen.getByRole("img", { name: "Original timetable image for selecting the weekly grid" });
+    Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: 100 }, naturalHeight: { value: 100 } });
+    const rightEdge = screen.getByRole("slider", { name: "Right edge" }) as HTMLInputElement;
+    fireEvent.change(rightEdge, { target: { value: "80" } });
+    assert.equal(rightEdge.value, "80");
+    const retry = screen.getByRole("button", { name: "Read selected area" }) as HTMLButtonElement;
+    assert.equal(retry.disabled, false);
+    fireEvent.click(retry);
+    await screen.findByText("OCR could not read the selected area.");
+    assert.equal(retry.disabled, false);
+    assert.equal(rightEdge.value, "80");
+  } finally { cleanup(); dom.window.close(); }
+});
+
 test("the forecast previews a missed period or day and Undo keeps the actual record", async () => {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000", pretendToBeVisual: true });
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement });
