@@ -162,6 +162,32 @@ function gridTimeRange(text: string) {
   return parseTimeRange(text.replace(/\bfo\b/gi, "to"));
 }
 
+function inferMissingColumns(detected: (Column | null)[], positions: number[]): { columns: Column[]; count: number } {
+  const allColumns = [...detected];
+  const durations = allColumns.filter((column): column is Column => !!column).map((column) => minutes(column.end) - minutes(column.start));
+  const typicalDuration = durations.length ? durations.sort((a, b) => a - b)[Math.floor(durations.length / 2)] : 50;
+  let count = 0;
+  for (let index = 0; index < allColumns.length;) {
+    if (allColumns[index]) { index++; continue; }
+    const first = index;
+    while (index < allColumns.length && !allColumns[index]) index++;
+    const missing = index - first;
+    count += missing;
+    const previous = allColumns[first - 1];
+    const next = allColumns[index];
+    if (!previous && !next) continue;
+    const leftTime = previous ? minutes(previous.end) : minutes(next!.start) - typicalDuration * missing;
+    const rightTime = next ? minutes(next.start) : leftTime + typicalDuration * missing;
+    const step = Math.max(1, Math.round((rightTime - leftTime) / missing));
+    for (let offset = 0; offset < missing; offset++) {
+      const start = Math.max(0, leftTime + step * offset);
+      const end = Math.max(start + 1, offset === missing - 1 ? rightTime : leftTime + step * (offset + 1));
+      allColumns[first + offset] = { left: positions[first + offset], right: positions[first + offset + 1], start: clock(start), end: clock(end), inferred: true };
+    }
+  }
+  return { columns: allColumns.filter((column): column is Column => !!column), count };
+}
+
 async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<ImportedTimetable | null> {
   const horizontal = horizontalLines(raster);
   const bands = horizontal.slice(0, -1).map((top, index) => ({ top, bottom: horizontal[index + 1] })).filter((band) => band.bottom - band.top >= 18);
@@ -171,7 +197,7 @@ async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<I
   let boundaries: number[] = [];
   let headerIndex = -1;
   let paleLayout = false;
-  if (maxLines >= 5) {
+  if (maxLines >= 4) {
     const header = choices.find((choice) => choice.lines.length === maxLines)!;
     headerBand = bands[header.index];
     boundaries = header.lines;
@@ -182,7 +208,7 @@ async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<I
       const reading = crop ? await readCell(crop) : { text: "", confidence: 0 };
       if (gridTimeRange(reading.text)) readableTimes++;
     }
-    if (readableTimes < 2) {
+    if (readableTimes < 1) {
       headerBand = null;
       boundaries = [];
       headerIndex = -1;
@@ -190,7 +216,7 @@ async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<I
   }
   if (!headerBand) {
     const edges = horizontalEdges(raster).filter((edge) => edge > 0 && edge < raster.height);
-    let best: { band: { top: number; bottom: number }; lines: number[]; score: number } | null = null;
+    let best: { band: { top: number; bottom: number }; lines: number[] } | null = null;
     for (let start = 0; start < edges.length - 1; start++) {
       for (let end = start + 1; end < edges.length; end++) {
         const band = { top: edges[start], bottom: edges[end] };
@@ -203,7 +229,7 @@ async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<I
           const reading = crop ? await readCell(crop) : { text: "", confidence: 0 };
           if (gridTimeRange(reading.text)) readableTimes++;
         }
-        if (readableTimes >= 2 && (!best || readableTimes > best.score)) best = { band, lines, score: readableTimes };
+        if (readableTimes >= 2 && !best) best = { band, lines };
       }
     }
     if (!best) return null;
@@ -224,27 +250,9 @@ async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<I
     allColumns.push(range ? { left, right, ...range, inferred: reading.confidence < 65 } : null);
     if (range && reading.confidence < 65) notes.push(`A time header near ${range.start} was unclear; check highlighted sessions.`);
   }
-  const knownDurations = allColumns.filter((column): column is Column => !!column).map((column) => minutes(column.end) - minutes(column.start));
-  const typicalDuration = knownDurations.length ? knownDurations.sort((a, b) => a - b)[Math.floor(knownDurations.length / 2)] : 50;
-  for (let index = 0; index < allColumns.length;) {
-    if (allColumns[index]) { index++; continue; }
-    const first = index;
-    while (index < allColumns.length && !allColumns[index]) index++;
-    const count = index - first;
-    const previous = allColumns[first - 1];
-    const next = allColumns[index];
-    if (!previous && !next) continue;
-    const leftTime = previous ? minutes(previous.end) : minutes(next!.start) - typicalDuration * count;
-    const rightTime = next ? minutes(next.start) : leftTime + typicalDuration * count;
-    const step = Math.max(1, Math.round((rightTime - leftTime) / count));
-    for (let offset = 0; offset < count; offset++) {
-      const start = Math.max(0, leftTime + step * offset);
-      const end = Math.max(start + 1, offset === count - 1 ? rightTime : leftTime + step * (offset + 1));
-      allColumns[first + offset] = { left: boundaries[first + offset + 1], right: boundaries[first + offset + 2], start: clock(start), end: clock(end), inferred: true };
-    }
-    notes.push(`${count} time ${count === 1 ? "header was" : "headers were"} unclear; choose the correct detected time in the highlighted rows.`);
-  }
-  const columns = allColumns.filter((column): column is Column => !!column);
+  const inferredInitial = inferMissingColumns(allColumns, boundaries.slice(1));
+  if (inferredInitial.count) notes.push(`${inferredInitial.count} time ${inferredInitial.count === 1 ? "header was" : "headers were"} unclear; choose the correct detected time in the highlighted rows.`);
+  const columns = inferredInitial.columns;
   if (columns.length < 2) return null;
 
   let rowBands: { top: number; bottom: number }[];
@@ -261,16 +269,20 @@ async function extractWeekdayRows(raster: Raster, readCell: ReadCell): Promise<I
     const reading = crop ? await readCell(crop) : { text: "", confidence: 0 };
     if (repeatedHeader(reading.text)) {
       const points = boundaries;
-      const detected: Column[] = [];
-      for (let index = 0; index < points.length - 1; index++) {
+      const detected: (Column | null)[] = [];
+      for (let index = 1; index < points.length - 1; index++) {
         const left = points[index], right = points[index + 1];
-        if (left < dayBoundary - 3 || right - left < 25) continue;
+        if (right - left < 25) { detected.push(null); continue; }
         const cell = cropBetween(left, right, band.top, band.bottom);
         const header = cell ? await readCell(cell) : { text: "", confidence: 0 };
         const range = gridTimeRange(header.text);
-        if (range) detected.push({ left, right, ...range, inferred: header.confidence < 65 });
+        detected.push(range ? { left, right, ...range, inferred: header.confidence < 65 } : null);
       }
-      if (detected.length) alternateColumns = detected;
+      if (detected.some(Boolean)) {
+        const inferredRepeated = inferMissingColumns(detected, points.slice(1));
+        alternateColumns = inferredRepeated.columns;
+        if (inferredRepeated.count) notes.push(`${inferredRepeated.count} repeated time ${inferredRepeated.count === 1 ? "header was" : "headers were"} unclear; check the highlighted sessions.`);
+      }
       continue;
     }
     rows.push({ ...band, weekday: parseWeekday(reading.text), inferred: false, ...(alternateColumns ? { columns: alternateColumns } : {}) });

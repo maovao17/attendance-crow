@@ -62,7 +62,7 @@ test("weekday-row crop without readable day labels does not invent Monday to Fri
   assert.equal(await readGrid(original.pathname, true), null);
 });
 
-test("pale weekday rows and a repeated Day / Time header keep recovered classes editable", async () => {
+test("pale weekday rows keep the first header and apply a fuller repeated header below it", async () => {
   const width = 700, height = 250, data = new Uint8Array(width * height).fill(250);
   const raster = { width, height, data, channels: 1 };
   const horizontal = (y, value) => { for (let x = 50; x <= 650; x++) data[y * width + x] = value; };
@@ -70,8 +70,8 @@ test("pale weekday rows and a repeated Day / Time header keep recovered classes 
   for (let y = 40; y < 80; y++) for (let x = 50; x <= 650; x++) data[y * width + x] = 150;
   for (const y of [40, 80, 120, 160, 190, 230]) horizontal(y, 200);
   for (const y of [40, 80, 120, 160, 190, 230]) for (let x = 50; x <= 650; x += 100) vertical(x, 40, 230, 220);
-  const headerTimes = ["9 to 10 am", "10 to 11 am", "11 to 12 pm", "12 to 1 pm", "1 to 2 pm"];
-  const repeatedTimes = ["8 to 9 am", "9 to 10 am"];
+  const headerTimes = ["9 to 10 am", "10 to 11 am", "", "", ""];
+  const repeatedTimes = ["8 to 9 am", "9 to 10 am", "10 to 11 am", "11 to 12 pm", "12 to 1 pm"];
   const readCell = async (crop) => {
     if (crop.top < 78) {
       if (crop.left < 150) return { text: "Day / Time", confidence: 95 };
@@ -83,16 +83,66 @@ test("pale weekday rows and a repeated Day / Time header keep recovered classes 
     }
     if (crop.left < 150) return { text: crop.top < 120 ? "Monday" : crop.top < 160 ? "Tuesday" : "Saturday", confidence: 95 };
     if (crop.top < 120) return { text: crop.left < 250 ? "Math" : "", confidence: 95 };
-    if (crop.top < 160) return { text: crop.left < 350 ? "Science" : "", confidence: 95 };
-    return { text: crop.left < 250 ? "Statistics" : crop.left < 350 ? "OS" : "", confidence: 95 };
+    if (crop.top < 160) return { text: crop.left >= 250 && crop.left < 350 ? "Science" : "", confidence: 95 };
+    return { text: crop.left >= 550 ? "Statistics" : crop.left >= 250 && crop.left < 350 ? "OS" : "", confidence: 95 };
   };
   const grid = await extractGridTimetable(raster, readCell);
   assert.ok(grid);
   const named = grid.slots.map((slot) => ({ ...slot, name: grid.subjects.find((subject) => subject.id === slot.subjectId)?.name }));
   assert.ok(named.some((slot) => slot.weekday === 1 && slot.start === "09:00" && slot.end === "10:00" && slot.name === "Math"));
   assert.ok(named.some((slot) => slot.weekday === 2 && slot.start === "10:00" && slot.end === "11:00" && slot.name === "Science"));
-  assert.ok(named.some((slot) => slot.weekday === 6 && slot.start === "08:00" && slot.end === "09:00" && slot.name === "Statistics"));
   assert.ok(named.some((slot) => slot.weekday === 6 && slot.start === "09:00" && slot.end === "10:00" && slot.name === "OS"));
+  assert.ok(named.some((slot) => slot.weekday === 6 && slot.start === "12:00" && slot.end === "13:00" && slot.name === "Statistics"));
+});
+
+test("dark weekday rows retain a 10-session partial import with one readable time", async () => {
+  const width = 700, height = 271, data = new Uint8Array(width * height).fill(255);
+  const raster = { width, height, data, channels: 1 };
+  for (const y of [30, 70, 110, 150, 190, 230, 270]) for (let x = 0; x < width; x++) data[y * width + x] = 0;
+  for (const x of [50, 150, 250, 350]) for (let y = 30; y <= 270; y++) data[y * width + x] = 0;
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+  const readCell = async (crop) => {
+    if (crop.top < 68) return { text: crop.left < 150 ? "Day / Time" : crop.left < 250 ? "9 to 10 am" : "", confidence: 95 };
+    if (crop.left < 150) return { text: days[Math.floor((crop.top - 70) / 40)] ?? "", confidence: 95 };
+    return { text: crop.left < 250 ? "Math" : "Science", confidence: 95 };
+  };
+  const grid = await extractGridTimetable(raster, readCell);
+  assert.ok(grid);
+  assert.equal(grid.slots.length, 10);
+  const named = grid.slots.map((slot) => ({ ...slot, name: grid.subjects.find((subject) => subject.id === slot.subjectId)?.name }));
+  assert.ok(named.some((slot) => slot.weekday === 1 && slot.start === "09:00" && slot.name === "Math"));
+  assert.ok(named.some((slot) => slot.weekday === 1 && slot.start === "10:00" && slot.name === "Science"));
+  assert.ok(named.filter((slot) => slot.name === "Science").every((slot) => /inferred/i.test(slot.review ?? "")));
+  assert.ok(grid.notes.some((note) => /time header.*unclear/i.test(note)));
+});
+
+test("a repeated header keeps subjects under an unreadable middle time aligned for review", async () => {
+  const width = 700, height = 231, data = new Uint8Array(width * height).fill(255);
+  const raster = { width, height, data, channels: 1 };
+  for (const y of [30, 70, 110, 150, 190, 230]) for (let x = 0; x < width; x++) data[y * width + x] = 0;
+  for (const x of [50, 150, 250, 350, 450, 550, 650]) for (let y = 30; y <= 230; y++) data[y * width + x] = 0;
+  const mainTimes = ["8 to 9 am", "9 to 10 am", "10 to 11 am", "11 to 12 pm", "12 to 1 pm"];
+  const repeatTimes = ["8 to 9 am", "", "10 to 11 am", "11 to 12 pm", "12 to 1 pm"];
+  const readCell = async (crop) => {
+    if (crop.top < 68) return { text: crop.left < 150 ? "Day / Time" : mainTimes[Math.floor((crop.left - 150) / 100)] ?? "", confidence: 95 };
+    if (crop.top >= 150 && crop.top < 190) return { text: crop.left < 150 ? "Day / Time" : repeatTimes[Math.floor((crop.left - 150) / 100)] ?? "", confidence: 95 };
+    if (crop.left < 150) return { text: crop.top < 110 ? "Monday" : crop.top < 150 ? "Tuesday" : "Saturday", confidence: 95 };
+    if (crop.top >= 190 && crop.left >= 250 && crop.left < 350) return { text: "Math", confidence: 95 };
+    if (crop.top >= 190 && crop.left >= 350 && crop.left < 450) return { text: "Science", confidence: 95 };
+    return { text: "", confidence: 95 };
+  };
+  const grid = await extractGridTimetable(raster, readCell);
+  assert.ok(grid);
+  const named = grid.slots.map((slot) => ({ ...slot, name: grid.subjects.find((subject) => subject.id === slot.subjectId)?.name }));
+  const math = named.find((slot) => slot.weekday === 6 && slot.name === "Math");
+  const science = named.find((slot) => slot.weekday === 6 && slot.name === "Science");
+  assert.ok(math, "Saturday Math should survive the repeated header");
+  assert.ok(science, "Saturday Science should remain aligned to its later column");
+  assert.equal(math.start, "09:00");
+  assert.equal(math.end, "10:00");
+  assert.match(math.review ?? "", /time inferred/i);
+  assert.equal(science.start, "10:00");
+  assert.equal(science.end, "11:00");
 });
 
 test("dark weekday-row tables still assign subjects to their printed days and times", async () => {
