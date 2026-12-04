@@ -45,7 +45,7 @@ async function gridFromCanvas(canvas: HTMLCanvasElement): Promise<ImportedTimeta
   if (!context) return null;
   const raster = { width: canvas.width, height: canvas.height, data: context.getImageData(0, 0, canvas.width, canvas.height).data, channels: 4 as const };
   const engine = await worker();
-  await engine.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE });
+  await engine.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
   return extractGridTimetable(raster, async ({ left, top, width, height }: Crop) => {
     const crop = document.createElement("canvas");
     crop.width = width * 5;
